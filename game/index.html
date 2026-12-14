@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Emberfall Tactics — Turn-Based Battle</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: radial-gradient(1200px 700px at 50% -10%, #2b3a67 0%, #141b33 55%, #0b0f1f 100%);
+    color: #eef1ff; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    padding: 14px 10px 28px;
+  }
+  h1 { font-size: clamp(22px, 5vw, 34px); letter-spacing: 2px; text-shadow: 0 2px 14px rgba(255,150,60,.45); }
+  h1 .ember { color: #ffb35c; }
+  .sub { color: #a9b4d8; font-size: 13px; margin: 4px 0 12px; text-align: center; }
+  #hud {
+    display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; align-items: center;
+    margin-bottom: 10px; width: min(96vw, 560px);
+  }
+  .pill {
+    background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16);
+    border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 600;
+  }
+  #turnPill.player { color: #8fd3ff; border-color: rgba(120,200,255,.5); }
+  #turnPill.enemy { color: #ff9d9d; border-color: rgba(255,130,130,.5); }
+  button {
+    font: inherit; font-weight: 700; cursor: pointer; border: none; border-radius: 999px;
+    padding: 8px 18px; color: #1a1206; background: linear-gradient(180deg, #ffd28a, #ff9d45);
+    box-shadow: 0 4px 14px rgba(255,157,69,.35); transition: transform .08s, filter .15s;
+  }
+  button:hover { filter: brightness(1.07); }
+  button:active { transform: scale(.96); }
+  button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  button.ghost { background: rgba(255,255,255,.1); color: #eef1ff; box-shadow: none; border: 1px solid rgba(255,255,255,.25); }
+  #boardWrap {
+    position: relative; width: min(96vw, 560px); aspect-ratio: 1;
+    border-radius: 16px; overflow: hidden;
+    box-shadow: 0 18px 50px rgba(0,0,0,.55), 0 0 0 2px rgba(255,255,255,.08);
+  }
+  #board { display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); width: 100%; height: 100%; }
+  .cell { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .cell.light { background: #3d5a45; }
+  .cell.dark { background: #33493a; }
+  .cell.forest::after { content: "🌲"; position: absolute; font-size: clamp(14px, 4vw, 24px); opacity: .85; pointer-events: none; }
+  .cell.water { background: linear-gradient(160deg, #2c5f8a, #1d4568); }
+  .cell.water::after { content: "〰️"; position: absolute; font-size: 12px; opacity: .5; pointer-events: none; }
+  .cell.rock { background: #4a4a55; }
+  .cell.rock::after { content: "🪨"; position: absolute; font-size: clamp(14px, 4vw, 24px); pointer-events: none; }
+  .cell.moveHint::before {
+    content: ""; position: absolute; width: 34%; height: 34%; border-radius: 50%;
+    background: rgba(140,220,255,.75); box-shadow: 0 0 10px rgba(140,220,255,.9); z-index: 2; pointer-events: none;
+  }
+  .cell.atkHint { box-shadow: inset 0 0 0 3px rgba(255,90,90,.95); }
+  .cell.selected { box-shadow: inset 0 0 0 3px #ffd28a; }
+  .unit {
+    position: relative; z-index: 3; width: 82%; height: 82%; border-radius: 50%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: clamp(17px, 5vw, 28px); line-height: 1; pointer-events: none;
+    transition: transform .18s;
+  }
+  .unit.player { background: radial-gradient(circle at 35% 30%, #7cc4ff, #2563eb 70%); box-shadow: 0 4px 10px rgba(0,0,0,.5), 0 0 0 2px rgba(160,215,255,.8); }
+  .unit.enemy { background: radial-gradient(circle at 35% 30%, #ff9d8a, #dc2626 70%); box-shadow: 0 4px 10px rgba(0,0,0,.5), 0 0 0 2px rgba(255,170,150,.8); }
+  .unit.spent { filter: grayscale(.75) brightness(.75); }
+  .unit.hit { animation: shake .3s; }
+  @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-4px)} 75%{transform:translateX(4px)} }
+  .hpbar { width: 78%; height: 5px; background: rgba(0,0,0,.55); border-radius: 3px; margin-top: 2px; overflow: hidden; }
+  .hpfill { height: 100%; background: linear-gradient(90deg, #4ade80, #a3e635); border-radius: 3px; transition: width .25s; }
+  .hpfill.low { background: linear-gradient(90deg, #f87171, #fb923c); }
+  .dmgFloat {
+    position: absolute; z-index: 5; font-weight: 900; color: #ffe08a; pointer-events: none;
+    text-shadow: 0 2px 6px rgba(0,0,0,.8); animation: floatUp .9s ease-out forwards;
+    font-size: clamp(14px, 4vw, 20px);
+  }
+  @keyframes floatUp { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-34px); } }
+  #info {
+    width: min(96vw, 560px); margin-top: 12px; background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 12px 16px; min-height: 74px;
+  }
+  #info h2 { font-size: 16px; margin-bottom: 4px; }
+  #info p { font-size: 13.5px; color: #c4cdea; line-height: 1.5; }
+  #log { width: min(96vw, 560px); margin-top: 10px; font-size: 12.5px; color: #93a1c9; max-height: 92px; overflow-y: auto; line-height: 1.55; }
+  #overlay {
+    position: absolute; inset: 0; z-index: 10; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; text-align: center;
+    background: rgba(8,10,22,.78); backdrop-filter: blur(3px); padding: 20px;
+  }
+  #overlay.show { display: flex; }
+  #overlay h2 { font-size: clamp(28px, 8vw, 44px); letter-spacing: 1px; }
+  #overlay p { color: #c4cdea; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 12px; font-size: 12px; color: #a9b4d8; }
+</style>
+</head>
+<body>
+  <h1>⚔️ <span class="ember">EMBERFALL</span> TACTICS</h1>
+  <p class="sub">Command the blue squad. Defeat every red unit. Forest gives +1 defence; water &amp; rocks block movement.</p>
+
+  <div id="hud">
+    <span class="pill" id="roundPill">Round 1</span>
+    <span class="pill player" id="turnPill">🔵 Your turn</span>
+    <span class="pill" id="scorePill">🔵 4 · 🔴 4</span>
+    <button id="endTurnBtn">End Turn ⏭</button>
+    <button id="restartBtn" class="ghost">↻ Restart</button>
+  </div>
+
+  <div id="boardWrap">
+    <div id="board"></div>
+    <div id="overlay">
+      <h2 id="overlayTitle">Victory!</h2>
+      <p id="overlayText"></p>
+      <button id="playAgainBtn">Play Again</button>
+    </div>
+  </div>
+
+  <div id="info">
+    <h2 id="infoTitle">How to play</h2>
+    <p id="infoText">Tap one of your blue units, then tap a highlighted tile to move, or a red-outlined enemy to attack. Each unit can move once and attack once per turn, in any order. Archers and the mage attack from range — but they are fragile, so keep your knight in front!</p>
+  </div>
+  <div id="log"></div>
+  <div class="legend">
+    <span>🛡️ Knight — tanky, melee</span><span>🏹 Archer — range 3</span>
+    <span>🧙 Mage — range 2, heavy damage</span><span>🐴 Rider — fast, move 4</span>
+  </div>
+
+<script>
+"use strict";
+const W = 8, H = 8;
+const TERRAIN = [
+  "........",
+  "..F..F..",
+  ".F.~~.F.",
+  "...~~...",
+  ".F.~~.F.",
+  "..F..F..",
+  "....R...",
+  "........"
+];
+// terrain rows above are decorative layout; R=rock blocks, ~=water blocks, F=forest +1 def
+const CLASSES = {
+  knight: { icon: "🛡️", name: "Knight", hp: 16, atk: 5, move: 2, range: 1 },
+  archer: { icon: "🏹", name: "Archer", hp: 9,  atk: 4, move: 2, range: 3 },
+  mage:   { icon: "🧙", name: "Mage",   hp: 8,  atk: 6, move: 2, range: 2 },
+  rider:  { icon: "🐴", name: "Rider",  hp: 12, atk: 4, move: 4, range: 1 }
+};
+let units, selected, turn, round, gameOver, animating;
+const boardEl = document.getElementById("board");
+const logEl = document.getElementById("log");
+
+function makeUnit(side, cls, x, y) {
+  const c = CLASSES[cls];
+  return { side, cls, x, y, hp: c.hp, maxHp: c.hp, moved: false, attacked: false, alive: true };
+}
+function setup() {
+  units = [
+    makeUnit("player", "knight", 1, 7), makeUnit("player", "archer", 3, 7),
+    makeUnit("player", "mage", 4, 7),   makeUnit("player", "rider", 6, 7),
+    makeUnit("enemy", "knight", 6, 0),  makeUnit("enemy", "archer", 4, 0),
+    makeUnit("enemy", "mage", 3, 0),    makeUnit("enemy", "rider", 1, 0)
+  ];
+  selected = null; turn = "player"; round = 1; gameOver = false; animating = false;
+  logEl.innerHTML = "";
+  document.getElementById("overlay").classList.remove("show");
+  log("⚔️ Battle started. Your move, commander!");
+  render();
+}
+function terrainAt(x, y) { return TERRAIN[y][x]; }
+function blocked(x, y) { const t = terrainAt(x, y); return t === "~" || t === "R"; }
+function unitAt(x, y) { return units.find(u => u.alive && u.x === x && u.y === y) || null; }
+function dist(a, b) { return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); }
+
+// BFS movement range (cannot pass through units or blocked terrain)
+function moveTiles(u) {
+  const range = CLASSES[u.cls].move;
+  const seen = new Map([[u.x + "," + u.y, 0]]);
+  const queue = [[u.x, u.y, 0]];
+  const out = [];
+  while (queue.length) {
+    const [x, y, d] = queue.shift();
+    if (d === range) continue;
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const nx = x + dx, ny = y + dy, key = nx + "," + ny;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || seen.has(key)) continue;
+      if (blocked(nx, ny) || unitAt(nx, ny)) continue;
+      seen.set(key, d + 1); out.push([nx, ny]); queue.push([nx, ny, d + 1]);
+    }
+  }
+  return out;
+}
+function attackTargets(u) {
+  const r = CLASSES[u.cls].range;
+  return units.filter(t => t.alive && t.side !== u.side && dist(u, t) <= r);
+}
+function damage(attacker, defender) {
+  let dmg = CLASSES[attacker.cls].atk + Math.floor(Math.random() * 3) - 1; // ±1 variance
+  if (terrainAt(defender.x, defender.y) === "F") dmg -= 1; // forest cover
+  return Math.max(1, dmg);
+}
+function log(msg) {
+  const div = document.createElement("div");
+  div.textContent = msg;
+  logEl.prepend(div);
+}
+function floatText(x, y, text) {
+  const cell = boardEl.children[y * W + x];
+  const s = document.createElement("span");
+  s.className = "dmgFloat"; s.textContent = text;
+  s.style.left = "38%"; s.style.top = "8%";
+  cell.appendChild(s);
+  setTimeout(() => s.remove(), 950);
+}
+function doAttack(attacker, defender) {
+  const dmg = damage(attacker, defender);
+  defender.hp -= dmg;
+  attacker.attacked = true;
+  const crit = dmg >= CLASSES[attacker.cls].atk + 1;
+  log(`${CLASSES[attacker.cls].icon} ${attacker.side === "player" ? "Your" : "Enemy"} ${CLASSES[attacker.cls].name} hits ${CLASSES[defender.cls].name} for ${dmg}${crit ? " (crit!)" : ""}.`);
+  render();
+  floatText(defender.x, defender.y, "-" + dmg);
+  const el = boardEl.children[defender.y * W + defender.x].querySelector(".unit");
+  if (el) el.classList.add("hit");
+  if (defender.hp <= 0) {
+    defender.alive = false;
+    log(`💀 ${defender.side === "player" ? "Your" : "Enemy"} ${CLASSES[defender.cls].name} has fallen!`);
+    if (selected === defender) selected = null;
+    setTimeout(render, 350);
+  }
+  checkEnd();
+}
+function checkEnd() {
+  const p = units.filter(u => u.alive && u.side === "player").length;
+  const e = units.filter(u => u.alive && u.side === "enemy").length;
+  if (p > 0 && e > 0) return;
+  gameOver = true;
+  const win = e === 0;
+  document.getElementById("overlayTitle").textContent = win ? "🏆 Victory!" : "💀 Defeat";
+  document.getElementById("overlayText").textContent = win
+    ? `The Emberfall is yours in ${round} round${round > 1 ? "s" : ""}. Brilliant command!`
+    : "Your squad has fallen. Regroup and try again, commander.";
+  setTimeout(() => document.getElementById("overlay").classList.add("show"), 600);
+}
+function describe(u) {
+  const c = CLASSES[u.cls];
+  document.getElementById("infoTitle").textContent =
+    `${c.icon} ${u.side === "player" ? "Your" : "Enemy"} ${c.name} — HP ${Math.max(0, u.hp)}/${u.maxHp}`;
+  document.getElementById("infoText").textContent =
+    `Attack ${c.atk} · Move ${c.move} · Range ${c.range}` +
+    (terrainAt(u.x, u.y) === "F" ? " · 🌲 In forest (+1 defence)" : "") +
+    (u.side === "player" && turn === "player"
+      ? (u.moved && u.attacked ? " · ✅ Done for this turn."
+        : ` · ${u.moved ? "Already moved." : "Can move."} ${u.attacked ? "Already attacked." : "Can attack."}`)
+      : "");
+}
+function render() {
+  boardEl.innerHTML = "";
+  const moves = (selected && !selected.moved && turn === "player" && !gameOver)
+    ? moveTiles(selected).map(([x, y]) => x + "," + y) : [];
+  const targets = (selected && !selected.attacked && turn === "player" && !gameOver)
+    ? attackTargets(selected) : [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const cell = document.createElement("div");
+    const t = terrainAt(x, y);
+    cell.className = "cell " + ((x + y) % 2 ? "dark" : "light") +
+      (t === "F" ? " forest" : t === "~" ? " water" : t === "R" ? " rock" : "");
+    if (moves.includes(x + "," + y)) cell.classList.add("moveHint");
+    const u = unitAt(x, y);
+    if (u && targets.includes(u)) cell.classList.add("atkHint");
+    if (u && u === selected) cell.classList.add("selected");
+    if (u) {
+      const el = document.createElement("div");
+      el.className = "unit " + u.side + ((u.moved && u.attacked) ? " spent" : "");
+      const pct = Math.max(0, Math.round(u.hp / u.maxHp * 100));
+      el.innerHTML = `<span>${CLASSES[u.cls].icon}</span>
+        <span class="hpbar"><span class="hpfill ${pct <= 35 ? "low" : ""}" style="display:block;width:${pct}%"></span></span>`;
+      cell.appendChild(el);
+    }
+    cell.addEventListener("click", () => onCell(x, y));
+    boardEl.appendChild(cell);
+  }
+  const p = units.filter(u => u.alive && u.side === "player").length;
+  const e = units.filter(u => u.alive && u.side === "enemy").length;
+  document.getElementById("roundPill").textContent = "Round " + round;
+  document.getElementById("scorePill").textContent = `🔵 ${p} · 🔴 ${e}`;
+  const tp = document.getElementById("turnPill");
+  tp.textContent = gameOver ? "🏁 Battle over" : turn === "player" ? "🔵 Your turn" : "🔴 Enemy turn…";
+  tp.className = "pill " + turn;
+  document.getElementById("endTurnBtn").disabled = turn !== "player" || gameOver || animating;
+}
+function onCell(x, y) {
+  if (gameOver || animating || turn !== "player") return;
+  const u = unitAt(x, y);
+  if (selected && u && u.side === "enemy" && !selected.attacked && attackTargets(selected).includes(u)) {
+    doAttack(selected, u);
+    if (selected && selected.moved && selected.attacked) selected = null;
+    render(); return;
+  }
+  if (selected && !selected.moved && !u && moveTiles(selected).some(([mx, my]) => mx === x && my === y)) {
+    selected.x = x; selected.y = y; selected.moved = true;
+    log(`${CLASSES[selected.cls].icon} Your ${CLASSES[selected.cls].name} moves.`);
+    describe(selected);
+    if (selected.moved && selected.attacked) selected = null;
+    render(); return;
+  }
+  if (u) { selected = (u.side === "player") ? u : selected; describe(u); render(); }
+  else { selected = null; render(); }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Simple but sensible AI: attack the weakest reachable target; otherwise advance
+// toward the nearest player unit (preferring forest cover), then attack if able.
+async function enemyTurn() {
+  animating = true; selected = null; render();
+  await sleep(550);
+  for (const u of units.filter(u => u.alive && u.side === "enemy")) {
+    if (gameOver) break;
+    u.moved = false; u.attacked = false;
+    let targets = attackTargets(u);
+    if (!targets.length) {
+      const tiles = moveTiles(u);
+      let best = null, bestScore = Infinity;
+      for (const [x, y] of tiles) {
+        const nearest = Math.min(...units.filter(t => t.alive && t.side === "player")
+          .map(t => Math.abs(t.x - x) + Math.abs(t.y - y)));
+        const score = nearest - (terrainAt(x, y) === "F" ? 0.6 : 0);
+        if (score < bestScore) { bestScore = score; best = [x, y]; }
+      }
+      if (best) { u.x = best[0]; u.y = best[1]; u.moved = true; render(); await sleep(420); }
+      targets = attackTargets(u);
+    }
+    if (targets.length && !gameOver) {
+      targets.sort((a, b) => a.hp - b.hp);
+      doAttack(u, targets[0]);
+      await sleep(520);
+    }
+  }
+  animating = false;
+  if (!gameOver) {
+    turn = "player"; round++;
+    units.forEach(u => { if (u.side === "player") { u.moved = false; u.attacked = false; } });
+    log(`— Round ${round}: your turn —`);
+  }
+  render();
+}
+document.getElementById("endTurnBtn").addEventListener("click", () => {
+  if (turn !== "player" || gameOver || animating) return;
+  turn = "enemy"; render(); enemyTurn();
+});
+document.getElementById("restartBtn").addEventListener("click", setup);
+document.getElementById("playAgainBtn").addEventListener("click", setup);
+setup();
+</script>
+</body>
+</html>
